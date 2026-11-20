@@ -9,7 +9,7 @@ import com.pedropathing.paths.PathChain;
 import org.firstinspires.ftc.teamcode.OpModes.auto.AutoBase;
 
 //@Disabled
-@Autonomous(name="Blue AutoClose", group="Autonomous", preselectTeleOp = "BLUE Alliance TeleOp")
+@Autonomous(name="Blue AutoClose", group="Autonomous", preselectTeleOp = "BLUE Alliance TeleOp SERVO")
 public class BlueAutoClose extends AutoBase {
 
     private PathChain path1, path2, path3, path4, path6,

@@ -40,6 +40,9 @@ public abstract class AutoBase extends OpMode {
     protected Pose   goalPose;
     protected double autoAimOffsetDeg = 0;
 
+    /** When non-null, the turret holds this fixed angle (deg) instead of live-tracking the goal. */
+    protected Double turretHoldAngleDeg = null;
+
     protected abstract Pose getStartPose();
     protected abstract void buildPaths();
     protected abstract void autonomousPathUpdate();
@@ -66,13 +69,25 @@ public abstract class AutoBase extends OpMode {
         pathTimer.resetTimer();
     }
 
+    /** Turret angle (deg) to aim at the goal from a given field pose — same transform as the live aim. */
+    protected double aimAngleForPose(Pose p) {
+        double dx = goalPose.getX() - p.getX();
+        double dy = goalPose.getY() - p.getY();
+        double h  = p.getHeading();
+        double rX =  dx * Math.cos(h) + dy * Math.sin(h);
+        double rY = -dx * Math.sin(h) + dy * Math.cos(h);
+        return -Math.toDegrees(Math.atan2(rY, rX)) + autoAimOffsetDeg;
+    }
+
     @Override
     public void init() {
         localizer = Localizer.getInstance(hardwareMap);
 
         intake      = new Intake(hardwareMap);
         shooter     = new Shooter(hardwareMap);
+        Shooter.FEED_TIME = 0.3; // auto shot feed time (TeleOp uses its own)
         turretServo = new TurretServo(hardwareMap);
+        turretServo.setAlliance(isRedAlliance());   // zero trim applied on RED only (for now)
 
         follower = Constants.createFollower(hardwareMap);
         follower.update();
@@ -105,14 +120,13 @@ public abstract class AutoBase extends OpMode {
         follower.update();
         localizer.update();
 
-        // Servo turret auto-aim (odometry only) — same transform as TurretAimer.calculateTargetAngle()
-        Pose cur = follower.getPose();
-        double dx  = goalPose.getX() - cur.getX();
-        double dy  = goalPose.getY() - cur.getY();
-        double h   = cur.getHeading();
-        double rX  =  dx * Math.cos(h) + dy * Math.sin(h);
-        double rY  = -dx * Math.sin(h) + dy * Math.cos(h);
-        turretServo.setTargetAngle(-Math.toDegrees(Math.atan2(rY, rX)) + autoAimOffsetDeg);
+        // Servo turret aim. If a hold angle is set, command that fixed angle (so the servo can
+        // settle to a known shot position instead of live-chasing the goal); otherwise live-track.
+        if (turretHoldAngleDeg != null) {
+            turretServo.setTargetAngle(turretHoldAngleDeg);
+        } else {
+            turretServo.setTargetAngle(aimAngleForPose(follower.getPose()));
+        }
 
         updateShooter();
 
@@ -122,6 +136,7 @@ public abstract class AutoBase extends OpMode {
         autonomousPathUpdate();
 
         Pose tag = FieldConstants.getTag(isRedAlliance());
+        Pose cur = follower.getPose();
         double distTelem = Math.hypot(tag.getX() - cur.getX(), tag.getY() - cur.getY());
 
         telemetry.addData("Auto",             getClass().getSimpleName());

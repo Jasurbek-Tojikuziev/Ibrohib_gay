@@ -12,7 +12,7 @@ import org.firstinspires.ftc.teamcode.OpModes.auto.AutoBase;
  * Mirror of {@link RedClose} across the field center (x → 144−x, y unchanged, heading → 180−heading).
  */
 //@Disabled
-@Autonomous(name = "blue_close", group = "Autonomous", preselectTeleOp = "BLUE Alliance TeleOp")
+@Autonomous(name = "blue_close", group = "Autonomous", preselectTeleOp = "BLUE Alliance TeleOp SERVO")
 public class BlueClose extends AutoBase {
 
     private PathChain path1, path2, path3, path4, path5, path6,

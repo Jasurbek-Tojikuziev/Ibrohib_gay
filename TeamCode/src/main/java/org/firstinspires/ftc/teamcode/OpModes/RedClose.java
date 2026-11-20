@@ -8,7 +8,7 @@ import com.pedropathing.paths.PathChain;
 import org.firstinspires.ftc.teamcode.OpModes.auto.AutoBase;
 
 //@Disabled
-@Autonomous(name = "red_close", group = "Autonomous", preselectTeleOp = "RED Alliance TeleOp")
+@Autonomous(name = "red_close", group = "Autonomous", preselectTeleOp = "RED Alliance TeleOp SERVO")
 public class RedClose extends AutoBase {
 
     // path45  = path4 + path5  chained (cycle 2 outbound, no stop in the middle)

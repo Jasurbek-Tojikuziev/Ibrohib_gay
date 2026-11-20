@@ -9,7 +9,7 @@ import com.pedropathing.paths.PathChain;
 import org.firstinspires.ftc.teamcode.OpModes.auto.AutoBase;
 
 //@Disabled
-@Autonomous(name = "red_far", group = "Autonomous", preselectTeleOp = "RED Alliance TeleOp")
+@Autonomous(name = "red_far", group = "Autonomous", preselectTeleOp = "RED Alliance TeleOp SERVO")
 public class RedFar extends AutoBase {
 
     private PathChain path1, path2, path3, path4, path5, path6, path7,

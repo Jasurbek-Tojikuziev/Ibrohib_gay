@@ -26,8 +26,16 @@ public class AutoHelper {
         this.pathTimer   = pathTimer;
     }
 
+    /** Fraction of a path's parametric T-value at which it counts as "done" (top-team 95% practice). */
+    public static double PATH_DONE_T = 0.95;
+
+    /**
+     * Path is "done" at PATH_DONE_T (95%) of the parametric T-value, not full completion.
+     * getCurrentTValue() returns the closest-point T while following, or 1.0 when the follower is
+     * idle/done — so this also fires on completion and on a stuck-detect that ends the path.
+     */
     public boolean pathDone(double minTime) {
-        return !follower.isBusy() && pathTimer.getElapsedTimeSeconds() >= minTime;
+        return follower.getCurrentTValue() > PATH_DONE_T && pathTimer.getElapsedTimeSeconds() >= minTime;
     }
 
     public boolean pathDoneAndIdle(double minTime) {

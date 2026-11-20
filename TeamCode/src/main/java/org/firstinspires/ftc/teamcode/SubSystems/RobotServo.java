@@ -53,6 +53,12 @@ public class RobotServo {
     private double  visionSmoothedTy      = 0.0;  // EMA of camera ty (sideways → left/right)
     private double  savedCloseRangeAngle  = Double.NaN;
 
+    // ── Shoot-while-moving (physics virtual target) ──────────────────────────
+    // Aiming at (target − robotVelocity·flightTime) makes the ball land on the
+    // real target despite robot motion. At vel=0 it collapses to the static aim.
+    private TurretBallistics ballistics;
+    private boolean          physicsActive = false;  // valid physics solution this loop
+
     // Mirror constants from TurretAimer so they stay in sync
     private static final double AIM_TRIM_RED  =  1.0;
     private static final double AIM_TRIM_BLUE = -0.5;
@@ -71,6 +77,29 @@ public class RobotServo {
 
     private static final double SPIN_THRESHOLD_DEG_PER_FRAME = 0.5;
     private double prevHeading = Double.NaN;
+
+    // ── Left-bumper heading lock + field-aligned crab ────────────────────────
+    // Hold LB → robot snaps to the alliance shooting heading and holds it, while
+    // the left stick drives along FIELD axes (robot crabs, nose stays locked).
+    private static final double LOCK_HEADING_RED_DEG  = 28.0;
+    private static final double LOCK_HEADING_BLUE_DEG = 152.0;
+    // PIDF controller copied from the Pedro heading coefficients (Constants.head* / head2*), error
+    // in radians. Mirrors Pedro's primary/secondary switch: |error| > ~9° uses the PRIMARY set
+    // (headP/headD/headF), |error| < ~9° uses the SECONDARY set (head2P/head2D/head2F). headI/head2I
+    // are 0 in the constants so there is no integral term. F is a static feedforward in the error
+    // direction (F*sign(error)). HEADING_LOCK_GAIN is a single overall knob (raise if too slow).
+    private static final double HEADING_SWITCH_RAD    = Math.PI / 20.0; // ~9°, Pedro default switch
+    private static final double HEADING_LOCK_GAIN     = 2.0;  // overall output multiplier (speed)
+    private static final double HEADING_LOCK_D_BOOST  = 2.0;  // extra damping on D (kills slow hunt)
+    private static final double HEADING_LOCK_MAX_POW   = 0.9;  // clamp on turn power
+    private static final double HEADING_LOCK_ANGVEL_EMA = 0.25; // D-term input smoothing (lower = smoother)
+    private static final double HEADING_LOCK_OUT_EMA    = 0.35; // OUTPUT smoothing on turn power (kills buzz)
+    private static final double HEADING_LOCK_DEADBAND_DEG = 2.0; // stop correcting within this of target
+    private boolean     headingLockActive       = false;       // telemetry flag / hold-in-progress
+    private double      headingLockPrevHeading  = Double.NaN;  // rad, for the D term
+    private double      headingLockAngVelEma    = 0.0;         // smoothed angular velocity (rad/s)
+    private double      headingLockTurnEma      = 0.0;         // smoothed turn output
+    private ElapsedTime headingLockTimer        = new ElapsedTime();
 
     // ── Loop timing ─────────────────────────────────────────────────────────
 
@@ -99,8 +128,12 @@ public class RobotServo {
         intake  = new Intake(hardwareMap);
         shooter = new Shooter(hardwareMap);
         shooter.setFollower(follower);
+        Shooter.FEED_TIME = 0.4; // TeleOp shot feed time (auto pins its own)
+
+        ballistics = new TurretBallistics(follower); // shoot-while-moving physics
 
         turretServo = new TurretServo(hardwareMap); // centers servo at 0° on construction
+        turretServo.setAlliance(isRedAlliance);     // zero trim applied on RED only (for now)
 
         // Consume the motor-turret handoff flag so it doesn't interfere if motor TeleOp
         // is run later in the same power cycle.
@@ -175,11 +208,17 @@ public class RobotServo {
             return;
         }
 
-        follower.setTeleOpDrive(
-                -gamepad1.left_stick_y,
-                -gamepad1.left_stick_x,
-                -gamepad1.right_stick_x / 1.25,
-                true);
+        // ── Drive: normal, or left-bumper heading-lock + field-aligned crab ──
+        if (gamepad1.left_bumper) {
+            headingLockDrive(gamepad1);
+        } else {
+            headingLockActive = false;
+            follower.setTeleOpDrive(
+                    -gamepad1.left_stick_y,
+                    -gamepad1.left_stick_x,
+                    -gamepad1.right_stick_x / 1.25,
+                    true);
+        }
 
         // ── Distances ────────────────────────────────────────────────────────
         double tagX = FieldConstants.getTag(isRedAlliance).getX();
@@ -209,6 +248,18 @@ public class RobotServo {
         } else {
             effectiveDistance = 0;
             distanceSource    = "No distance";
+        }
+
+        // ── Shoot-while-moving physics (virtual target) ──────────────────────
+        // Recompute lead every loop; at vel=0 it equals the static solution. The
+        // virtual distance replaces the static distance for velocity/hood so the
+        // shot compensates for robot motion. Frozen while spinning (Pinpoint pods
+        // off-center → bogus velocity), same as the motor Robot.java.
+        ballistics.calculate(goalPose, tagX, tagY);
+        physicsActive = ballistics.isValid();
+        if (physicsActive && !isSpinning && ballistics.getVirtualDistanceInches() > 0) {
+            effectiveDistance = ballistics.getVirtualDistanceInches();
+            distanceSource   += " +physics";
         }
 
         // ── Shooter velocity / hood ──────────────────────────────────────────
@@ -255,10 +306,103 @@ public class RobotServo {
                     ? String.format("LOCK  ty=%.1f°  dist=%.1f\"",
                             vision.getTargetPitch(), visionDistance)
                     : (vision.isConnected() ? "searching..." : "DISCONNECTED"));
+            telemetry.addData("Physics",     physicsActive
+                    ? String.format("LEAD %.1f°  vDist=%.1f\"",
+                            ballistics.getTurretAngleDeg() - calculateAimAngle(),
+                            ballistics.getVirtualDistanceInches())
+                    : "off (stationary/close)");
+            telemetry.addData("Heading lock", headingLockActive
+                    ? String.format("HELD → %.0f°", isRedAlliance
+                            ? LOCK_HEADING_RED_DEG : LOCK_HEADING_BLUE_DEG)
+                    : "off (LB)");
         }
 
         if (gamepad2.a && !prevFireButton) { /* unused */ }
         prevFireButton = gamepad2.a;
+    }
+
+    // ── Left-bumper heading lock + field-aligned crab ─────────────────────────
+
+    /**
+     * While LB is held: hold the alliance shooting heading (28° red / 152° blue) with a PIDF
+     * controller (gains copied from the Pedro heading constants, primary/secondary switched at
+     * ~9°), and drive the LEFT STICK along FIELD axes so the robot crabs (its nose
+     * stays at the locked angle). The desired field velocity is rotated into the robot frame
+     * with the live heading, then fed via setTeleOpDrive in robot-centric mode (same frame as
+     * the normal drive call), so it's independent of Pedro's field-centric convention.
+     *
+     * Axis mapping (field: +Y = up the field / 90°, +X = right side of field):
+     *   RED : stick up → +X (right),  stick left  → +Y (up the field)
+     *   BLUE: stick up → −X (left),   stick right → +Y (up the field)   [180° mirror of red]
+     */
+    private void headingLockDrive(Gamepad gamepad1) {
+        boolean firstFrame = !headingLockActive;   // just pressed → reset the D term
+        headingLockActive  = true;
+
+        double lockDeg = isRedAlliance ? LOCK_HEADING_RED_DEG : LOCK_HEADING_BLUE_DEG;
+        double h       = follower.getPose().getHeading();            // radians
+        double errRad  = Math.toRadians(normalizeDeg(lockDeg - Math.toDegrees(h))); // shortest signed error
+
+        // Angular velocity (rad/s) for the damping term, from heading change since last loop.
+        // The raw per-loop rate is noisy (worse while the drivetrain vibrates), so smooth it with
+        // an EMA before feeding the D term — otherwise the D term buzzes the heading.
+        double dt = headingLockTimer.seconds();
+        headingLockTimer.reset();
+        if (firstFrame) {
+            headingLockAngVelEma = 0.0;                 // fresh press → no stale rate
+        } else if (!Double.isNaN(headingLockPrevHeading) && dt > 1e-4) {
+            double dHeadDeg  = normalizeDeg(Math.toDegrees(h) - Math.toDegrees(headingLockPrevHeading));
+            double angVelRaw = Math.toRadians(dHeadDeg) / dt;
+            headingLockAngVelEma += HEADING_LOCK_ANGVEL_EMA * (angVelRaw - headingLockAngVelEma);
+        }
+        headingLockPrevHeading = h;
+
+        // Pedro-style gain schedule: primary set far from target, secondary set near it (< ~9°).
+        boolean near = Math.abs(errRad) < HEADING_SWITCH_RAD;
+        double kP = near ? Constants.head2P : Constants.headP;
+        double kD = near ? Constants.head2D : Constants.headD;
+        double kF = near ? Constants.head2F : Constants.headF;
+
+        // Deadband: once within a couple degrees, drop P and F so they don't buzz on tiny errors
+        // (the D term still resists any drift/vibration). P+F drive toward 28°/152°; D opposes the spin.
+        boolean inDeadband = Math.abs(Math.toDegrees(errRad)) < HEADING_LOCK_DEADBAND_DEG;
+        double pTerm = inDeadband ? 0.0 : errRad * kP;
+        // F only during the FAR approach (primary region). Near the target its sign-flip causes a
+        // slow left/right hunt, so it's disabled there — P+D close the last few degrees.
+        double fTerm = (inDeadband || near) ? 0.0 : Math.signum(errRad) * kF;
+        double dTerm = -headingLockAngVelEma * kD * HEADING_LOCK_D_BOOST;
+        double turnRaw = HEADING_LOCK_GAIN * (pTerm + dTerm + fTerm);
+        turnRaw = Math.max(-HEADING_LOCK_MAX_POW, Math.min(HEADING_LOCK_MAX_POW, turnRaw));
+
+        // Low-pass the OUTPUT so the turn power can't change abruptly loop-to-loop — this is what
+        // actually stops the shaking (a stiff controller + drivetrain latency limit-cycles otherwise).
+        if (firstFrame) headingLockTurnEma = 0.0;
+        headingLockTurnEma += HEADING_LOCK_OUT_EMA * (turnRaw - headingLockTurnEma);
+        double turn = headingLockTurnEma;
+
+        // Desired FIELD velocity from the left stick (alliance-specific). Blue = red negated.
+        double fieldVx, fieldVy;
+        if (isRedAlliance) {
+            fieldVx = -gamepad1.left_stick_y;  // stick up   → +X (right of field)
+            fieldVy = -gamepad1.left_stick_x;  // stick left → +Y (up the field)
+        } else {
+            fieldVx =  gamepad1.left_stick_y;  // stick up    → −X (left of field)
+            fieldVy =  gamepad1.left_stick_x;  // stick right → +Y (up the field)
+        }
+
+        // Field → robot frame (forward = along heading, lateral + = strafe left).
+        double cos = Math.cos(h), sin = Math.sin(h);
+        double forward = fieldVx * cos + fieldVy * sin;
+        double left    = -fieldVx * sin + fieldVy * cos;
+
+        follower.setTeleOpDrive(forward, left, turn, true);
+    }
+
+    /** Wrap an angle in degrees to (−180, 180]. */
+    private static double normalizeDeg(double deg) {
+        while (deg >  180) deg -= 360;
+        while (deg <= -180) deg += 360;
+        return deg;
     }
 
     // ── Turret servo auto-aim / manual ───────────────────────────────────────
@@ -288,13 +432,13 @@ public class RobotServo {
 
         } else if (wasManualActive) {
             // Dpad just released: store residual trim, re-enable auto-aim (except EMERGENCY)
-            autoAimTrim = turretServo.getTargetAngle() - calculateAimAngle();
+            autoAimTrim = turretServo.getTargetAngle() - aimBaseAngle();
             if (teleOpMode != TeleOpMode.EMERGENCY) autoAimEnabled = true;
         }
 
         if (!manualActive && autoAimEnabled) {
             double aimTrim = isRedAlliance ? AIM_TRIM_RED : AIM_TRIM_BLUE;
-            double angle   = calculateAimAngle() + autoAimTrim + aimTrim;
+            double angle   = aimBaseAngle() + autoAimTrim + aimTrim;
 
             // Camera ty → left/right angle (camera is 90° sideways)
             if (vision.hasTargetTag()) {
@@ -308,6 +452,17 @@ public class RobotServo {
         }
 
         wasManualActive = manualActive;
+    }
+
+    /**
+     * Base auto-aim angle before trims/vision. Uses the physics lead angle
+     * (shoot-while-moving) when a valid solution exists this loop, otherwise the
+     * static odometry aim. When stationary the two are identical; when too close
+     * the physics solution is invalid so we fall back to the close-range handling
+     * in calculateAimAngle().
+     */
+    private double aimBaseAngle() {
+        return physicsActive ? ballistics.getTurretAngleDeg() : calculateAimAngle();
     }
 
     /**

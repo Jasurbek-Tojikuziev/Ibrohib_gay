@@ -40,15 +40,15 @@ public class Shooter {
         RESET
     }
 
-    private static final double STOP_OPEN = 0.35;
-    private static final double STOP_CLOSE = 0.55;
+    private static final double STOP_OPEN = 0.77;
+    private static final double STOP_CLOSE = 0.5;
     private static final double INTAKE_STOP_ON = 0.9;   // Позиция во время стрельбы
     private static final double INTAKE_STOP_OFF = 1.0;  // Обычная позиция (не стреляем)
     private static final double OPEN_STOP_TIME = 0.06;
 
     // Single continuous feed time (FTC Dashboard tunable)
     // Start at 0.8s, decrease until all 3 balls reliably exit
-    public static double FEED_TIME = 1.0;
+    public static double FEED_TIME = 0.3;
 
     // SDK PIDF coefficients (RUN_USING_ENCODER, firmware-level ~1kHz)
     public static double PIDF_P        = 190.0;
@@ -64,22 +64,27 @@ public class Shooter {
     public static double DECEL_THRESHOLD = 50.0;  // ticks/sec above target to trigger braking
     public static double DECEL_BOOST     = 300.0; // ticks/sec below target to command during braking
 
+
     // Flywheel velocity formula coefficients (4th order polynomial)
-    // y = 0.0000108902x^4 - 0.00340796x^3 + 0.357289x^2 - 9.00105x + 1017.27504
+// y = 0.0000294289x^4 - 0.00814297x^3 + 0.780755x^2 - 22.12976x + 1543.0385
     public static double VELOCITY_A =  0.0000294289;
     public static double VELOCITY_B = -0.00814297;
     public static double VELOCITY_C =  0.780755;
     public static double VELOCITY_D = -22.12976;
     public static double VELOCITY_E =  1543.0385;
 
+    // Flat velocity offset (ticks/sec) added to the formula output.
+    public static double VELOCITY_OFFSET = 50.0;
+
+
     public static double VELOCITY_READY_THRESHOLD = 0.93; // 93% of target = "at speed"
 
     // Velocity limits
     private static final double MIN_VELOCITY = 0.0;
-    public static double FLYWHEEL_OFFSET = 0.0;           // Offset для калибровки (tunable)
+
 
     // Hood angle formula (4th order polynomial)
-    // y = (7.08406e-8)x^4 - 0.0000213699x^3 + 0.00206296x^2 - 0.0579972x + 0.470963  R²=0.9973
+// y = 0.0000000177739x^4 - 0.00000407925x^3 + 0.000235184x^2 + 0.00858683x - 0.181648
     public static double HOOD_A =  0.0000000177739;
     public static double HOOD_B = -0.00000407925;
     public static double HOOD_C =  0.000235184;
@@ -89,14 +94,14 @@ public class Shooter {
     // Hood angle limits
     private static final double MIN_HOOD_ANGLE = 0.0;
     private static final double MAX_HOOD_ANGLE = 0.8;
-    public static double HOOD_OFFSET = 0.0;
+    public static double HOOD_OFFSET = -0.1; // added to every computed hood position
 
     // Feed power during a shot when inside the shooting zone (inches); full power elsewhere.
     public static double FEED_ZONE_X_MIN = 35.0;
     public static double FEED_ZONE_X_MAX = 110.0;
     public static double FEED_ZONE_Y_MIN = 0.0;
     public static double FEED_ZONE_Y_MAX = 36.0;
-    public static double FEED_ZONE_POWER = 0.7;
+    public static double FEED_ZONE_POWER = 1.0;
 
     // Last-applied PIDF — used to detect FTC Dashboard changes (I and D locked to 0)
     private double lastP = PIDF_P, lastF = PIDF_F;
@@ -140,7 +145,7 @@ public class Shooter {
         intakeStop = hardwareMap.get(Servo.class, "intakeStop");
 
         // Motor1 — master, firmware-level velocity PIDF (~1kHz)
-        shooterMotor1.setDirection(DcMotorSimple.Direction.REVERSE);
+        shooterMotor1.setDirection(DcMotorSimple.Direction.FORWARD);
         shooterMotor1.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         shooterMotor1.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         shooterMotor1.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -149,7 +154,7 @@ public class Shooter {
                 new PIDFCoefficients(PIDF_P, 0, 0, PIDF_F));
 
         // Motor2 — independent velocity PIDF, same target as motor1
-        shooterMotor2.setDirection(DcMotorSimple.Direction.FORWARD);
+        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
         shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         shooterMotor2.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         shooterMotor2.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -189,7 +194,9 @@ public class Shooter {
         double velocity = VELOCITY_A * d4 + VELOCITY_B * d3 + VELOCITY_C * d2
                         + VELOCITY_D * distanceInches + VELOCITY_E;
 
-        return Math.max(MIN_VELOCITY, velocity) + FLYWHEEL_OFFSET;
+        velocity += VELOCITY_OFFSET; // flat +offset on the formula output
+
+        return Math.max(MIN_VELOCITY, velocity);
     }
 
     /**

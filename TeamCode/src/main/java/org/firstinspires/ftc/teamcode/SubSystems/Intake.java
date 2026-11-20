@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.SubSystems;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 public class Intake {
@@ -8,14 +9,14 @@ public class Intake {
 
     public Intake(HardwareMap hardwareMap) {
         intake = hardwareMap.get(DcMotor.class, "Intake");
-        intake.setDirection(DcMotor.Direction.FORWARD);
+        intake.setDirection(DcMotor.Direction.REVERSE);
         intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
         intake2 = hardwareMap.get(DcMotor.class, "Intake2");
         // VERIFY DIRECTION: if the two motors are mounted MIRRORED (facing each other), this must be
         // the OPPOSITE of intake (FORWARD) so they pull together. If mounted/geared the same way,
         // keep it REVERSE. Wrong direction = the two motors fight each other.
-        intake2.setDirection(DcMotor.Direction.REVERSE);
+        intake2.setDirection(DcMotor.Direction.FORWARD);
         intake2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
     }
 

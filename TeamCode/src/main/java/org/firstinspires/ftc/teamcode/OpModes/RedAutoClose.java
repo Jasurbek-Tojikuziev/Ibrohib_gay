@@ -9,7 +9,7 @@ import com.pedropathing.paths.PathChain;
 import org.firstinspires.ftc.teamcode.OpModes.auto.AutoBase;
 
 //@Disabled
-@Autonomous(name="Red AutoClose", group="Autonomous", preselectTeleOp = "RED Alliance TeleOp")
+@Autonomous(name="Red AutoClose", group="Autonomous", preselectTeleOp = "RED Alliance TeleOp SERVO")
 public class RedAutoClose extends AutoBase {
 
     // path4 / path7 / path10 are each LongCurve+shortcurve chained into one PathChain

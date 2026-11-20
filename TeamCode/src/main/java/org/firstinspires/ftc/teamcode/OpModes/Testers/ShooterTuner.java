@@ -40,9 +40,13 @@ public class ShooterTuner extends LinearOpMode {
         motor1.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         motor1.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
+        // Motor2 velocity-controlled too (matches the real Shooter). Previously it ran OPEN-LOOP
+        // (RUN_WITHOUT_ENCODER + setPower), so it ignored the PIDF and forced the flywheel to its
+        // free speed — which is why the target was never met and tuning PIDF did nothing.
         motor2.setDirection(DcMotorSimple.Direction.FORWARD);
         motor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        motor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        motor2.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        motor2.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
         hood.setDirection(Servo.Direction.FORWARD);
         ((ServoImplEx) hood).setPwmRange(new PwmControl.PwmRange(500, 2500));
@@ -75,8 +79,8 @@ public class ShooterTuner extends LinearOpMode {
 
             // PIDF P — hold to repeat, LB = large step
             boolean pidfChanged = false;
-            if (gamepad1.y) { pidfP += lb ? 10 : 1;   pidfChanged = true; }
-            if (gamepad1.a) { pidfP -= lb ? 10 : 1;   pidfChanged = true; }
+            if (gamepad1.y) { pidfP += lb ? 50 : 10;   pidfChanged = true; }
+            if (gamepad1.a) { pidfP -= lb ? 50 : 10;   pidfChanged = true; }
 
             // PIDF F — hold to repeat, LB = large step
             if (gamepad1.b) { pidfF += lb ? 5 : 0.5;  pidfChanged = true; }
@@ -93,22 +97,24 @@ public class ShooterTuner extends LinearOpMode {
             intake.setPower(intakePower);
             intake2.setPower(intakePower);
 
-            // Drive motors
-            double currentVel = motor1.getVelocity();
+            // Drive motors — BOTH velocity-controlled to the same target (PIDF governs speed).
+            double currentVel  = motor1.getVelocity();
+            double currentVel2 = motor2.getVelocity();
             if (motorsRunning) {
                 motor1.setVelocity(targetVelocity);
-                motor2.setPower(motor1.getPower());
+                motor2.setVelocity(targetVelocity);
             } else {
-                motor1.setPower(0);
-                motor2.setPower(0);
+                motor1.setVelocity(0);
+                motor2.setVelocity(0);
             }
 
             // Telemetry
             telemetry.addLine("=== SHOOTER TUNER ===");
             telemetry.addData("Motors", motorsRunning ? "ON" : "OFF  (LSB to toggle)");
             telemetry.addLine("--- Velocity ---");
-            telemetry.addData("Target ", "%.0f ticks/s", targetVelocity);
-            telemetry.addData("Current", "%.0f ticks/s", currentVel);
+            telemetry.addData("Target  ", "%.0f ticks/s", targetVelocity);
+            telemetry.addData("Current1", "%.0f ticks/s", currentVel);
+            telemetry.addData("Current2", "%.0f ticks/s", currentVel2);
             telemetry.addLine("--- Hood ---");
             telemetry.addData("Position", "%.2f", hoodPosition);
             telemetry.addLine("--- PIDF ---");
@@ -117,7 +123,7 @@ public class ShooterTuner extends LinearOpMode {
             telemetry.addLine("--- Controls (hold to repeat) ---");
             telemetry.addData("dpad up/down  ", rb ? "vel ±100" : "vel ±10");
             telemetry.addData("dpad left/right", rb ? "hood ±0.1" : "hood ±0.01");
-            telemetry.addData("Y / A         ", lb ? "P ±10"  : "P ±1");
+            telemetry.addData("Y / A         ", lb ? "P ±50"  : "P ±10");
             telemetry.addData("B / X         ", lb ? "F ±5"   : "F ±0.5");
             telemetry.addData("Right Trigger ", "intake (hold)");
             telemetry.update();
@@ -125,14 +131,15 @@ public class ShooterTuner extends LinearOpMode {
             sleep(100); // 10 Hz repeat rate while held
         }
 
-        motor1.setPower(0);
-        motor2.setPower(0);
+        motor1.setVelocity(0);
+        motor2.setVelocity(0);
         intake.setPower(0);
         intake2.setPower(0);
     }
 
     private void applyPIDF() {
-        motor1.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
-                new PIDFCoefficients(pidfP, 0, 0, pidfF));
+        PIDFCoefficients c = new PIDFCoefficients(pidfP, 0, 0, pidfF);
+        motor1.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, c);
+        motor2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, c);
     }
 }

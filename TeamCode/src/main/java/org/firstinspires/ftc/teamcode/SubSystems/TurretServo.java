@@ -9,13 +9,12 @@ import com.qualcomm.robotcore.hardware.ServoImplEx;
  * Position mode, open-loop. This replaces the old motor + encoder + PIDF actuation:
  * you give it a target angle in degrees and it commands both servos to the matching position.
  *
- * Calibration (measured on the robot):
+ * Calibration (measured on the robot, confirmed working):
  *   - center position 0.5  =  0°
- *   - 0.0026667 position per degree   (±90° measured as positions 0.26 / 0.74; new gear ratio)
+ *   - 0.0025556 position per degree, right = increasing position
  *   - right = positive angle  (matches the existing turret convention)
  *
- * Soft limits currently ±125°. Physical travel is now ~±187.5° (full 0.0–1.0 ≈ 375°), so there is
- * extra range available beyond ±125° if you want to use it.
+ * Soft limits ±185°.
  */
 public class TurretServo {
 
@@ -23,11 +22,18 @@ public class TurretServo {
     private final ServoImplEx servo2;
 
     public static final double CENTER_POS     = 0.5;
-    public static final double POS_PER_DEGREE = 0.0026667; // measured: 0.24 / 90° (new gear ratio, ~375° total)
-    public static final double MIN_ANGLE      = -180.0;
-    public static final double MAX_ANGLE      =  180.0;
+    public static final double POS_PER_DEGREE = 0.0025556; // measured: 0.23 / 90°, right = increasing position
+    public static final double MIN_ANGLE      = -185.0;
+    public static final double MAX_ANGLE      =  185.0;
+    // Physical zero calibration (deg). Applied ONLY on RED (blue uses no trim). 0 = no offset.
+    public static double RED_CENTER_TRIM_DEG = 0.0;
 
-    private double targetAngle = 0.0;
+    // Anti-backlash: the two servos are commanded ± this (deg) so they push against each other,
+    // preloading the gear mesh and taking up backlash. 0 disables. Keep small.
+    public static double BACKLASH_PRELOAD_DEG = 3.0;
+
+    private double targetAngle   = 0.0;
+    private double centerTrimDeg = 0.0;  // active zero trim; set by setAlliance()
 
     public TurretServo(HardwareMap hw) {
         servo1 = hw.get(ServoImplEx.class, "turretServo1");
@@ -43,9 +49,18 @@ public class TurretServo {
         setTargetAngle(0.0); // start centered
     }
 
-    /** Convert a turret angle (deg, right = +) to a clamped servo position 0..1. */
-    public static double angleToPosition(double angleDeg) {
-        double pos = CENTER_POS + angleDeg * POS_PER_DEGREE;
+    /**
+     * Apply the alliance-specific zero trim: RED uses RED_CENTER_TRIM_DEG, BLUE none (for now).
+     * Re-commands the current target so the change takes effect immediately.
+     */
+    public void setAlliance(boolean isRed) {
+        centerTrimDeg = isRed ? RED_CENTER_TRIM_DEG : 0.0;
+        setTargetAngle(targetAngle);
+    }
+
+    /** Convert a turret angle (deg, right = +) to a clamped servo position 0..1, incl. zero trim. */
+    public double angleToPosition(double angleDeg) {
+        double pos = CENTER_POS + (angleDeg + centerTrimDeg) * POS_PER_DEGREE;
         return Math.max(0.0, Math.min(1.0, pos));
     }
 
@@ -53,8 +68,10 @@ public class TurretServo {
     public void setTargetAngle(double angleDeg) {
         targetAngle = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, angleDeg));
         double pos = angleToPosition(targetAngle);
-        servo1.setPosition(pos);
-        servo2.setPosition(pos);
+        // Anti-backlash: push the two servos slightly apart so they fight and take up the slack.
+        double preload = BACKLASH_PRELOAD_DEG * POS_PER_DEGREE;
+        servo1.setPosition(Math.max(0.0, Math.min(1.0, pos + preload)));
+        servo2.setPosition(Math.max(0.0, Math.min(1.0, pos - preload)));
     }
 
     public void   returnToCenter()        { setTargetAngle(0.0); }
